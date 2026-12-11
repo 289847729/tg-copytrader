@@ -1,0 +1,479 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>熬鹰监控</title>
+<style>
+/* 设计依据：ui-ux-pro-max 的 Financial Dashboard 方案（深色底 + 绿涨红跌 + 高对比度），
+   标签用"深色底+彩色字"保证对比度，含义不只靠颜色（文字、正负号同时存在）。 */
+:root{
+  color-scheme:dark;
+  --bg:#020617; --surface:#0e1223; --surface-2:#151a2e; --line:#232a40; --line-strong:#334155;
+  --fg:#f1f5f9; --text:#cbd5e1; --mute:#94a3b8;
+  --green:#22c55e; --green-t:#4ade80; --red:#ef4444; --red-t:#f87171;
+  --amber:#f59e0b; --amber-t:#fbbf24; --blue:#3b82f6; --blue-t:#60a5fa; --violet-t:#c4b5fd;
+  --radius:12px;
+}
+*{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--bg);color:var(--fg);
+  font:14px/1.5 -apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;
+  font-variant-numeric:tabular-nums}
+.wrap{max-width:1360px;margin:0 auto;padding:12px 16px 32px}
+:focus-visible{outline:2px solid var(--blue-t);outline-offset:2px;border-radius:6px}
+
+/* ---------- 顶栏 ---------- */
+.topbar{position:sticky;top:8px;z-index:10;display:flex;flex-wrap:wrap;align-items:center;gap:12px 32px;
+  background:rgba(14,18,35,.96);border:1px solid var(--line);border-radius:var(--radius);padding:12px 18px}
+.brand{display:flex;align-items:center;gap:10px}
+.title{font-weight:700;font-size:17px;letter-spacing:.02em}
+.kpis{display:flex;flex-wrap:wrap;gap:12px 32px;flex:1;min-width:0}
+.feedstat{margin-left:auto;text-align:right}
+.feedstat small{display:block;color:var(--mute);font-size:12px;line-height:1.3;min-height:16px}
+.feedstat b{font-size:13px;font-weight:600}
+.dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--mute);margin-right:6px}
+.dot.ok{background:var(--green);box-shadow:0 0 0 3px rgba(34,197,94,.18)}
+.dot.bad{background:var(--red);box-shadow:0 0 0 3px rgba(239,68,68,.2)}
+
+.stat{min-width:0}
+.stat small{display:block;color:var(--mute);font-size:12px;line-height:1.3}
+.stat b{display:block;font-size:20px;font-weight:600;line-height:1.3;overflow-wrap:anywhere}
+.up{color:var(--green-t)!important}.down{color:var(--red-t)!important}
+
+/* ---------- 布局：手机单列（按重要程度排序），桌面左右两栏 ---------- */
+.layout{display:flex;flex-direction:column;gap:16px;margin-top:16px}
+.col-main,.col-side{display:contents}
+.col-label{display:none;color:var(--mute);font-size:12px;font-weight:600;letter-spacing:.08em;padding:0 4px}
+.sec-copy{order:1}.sec-positions{order:2}.sec-log{order:3}.sec-timeline{order:4}
+@media (min-width:1100px){
+  .layout{display:grid;grid-template-columns:minmax(0,1fr) 440px;align-items:start}
+  .col-main{display:flex;flex-direction:column;gap:16px;min-width:0}
+  .col-label{display:block}
+  .col-side{display:flex;flex-direction:column;gap:16px;min-width:0;position:sticky;top:84px;
+    max-height:calc(100vh - 100px);overflow:auto;scrollbar-width:thin}
+  .col-side>.panel{flex:none}
+  .sec-copy,.sec-positions,.sec-log,.sec-timeline{order:0}
+}
+
+/* ---------- 面板与卡片 ---------- */
+.panel{background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);padding:16px;min-width:0}
+.panel-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 16px;margin-bottom:12px}
+h2{margin:0;font-size:15px;font-weight:600;letter-spacing:.02em}
+.panel-head>span{font-size:12px;color:var(--mute)}
+.card{background:var(--surface-2);border:1px solid var(--line);border-radius:10px;padding:12px 14px;min-width:0}
+.card .head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px 10px;margin-bottom:8px}
+.card .head>div{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.card .head>.kv{padding:0;font-size:14px;font-weight:600}
+.sym{font-weight:600;font-size:15px;letter-spacing:.01em}
+.kv{display:flex;justify-content:space-between;gap:12px;padding:3px 0;color:var(--mute);font-size:13px}
+.kv span:last-child{color:var(--fg);text-align:right;overflow-wrap:anywhere}
+.empty{color:var(--mute);padding:24px 12px;text-align:center;border:1px dashed var(--line-strong);border-radius:10px;
+  grid-column:1/-1}
+
+/* ---------- 标签（深色底 + 彩色字，不依赖白字） ---------- */
+.badge{display:inline-flex;align-items:center;font-size:12px;font-weight:600;line-height:20px;padding:0 9px;
+  border-radius:999px;border:1px solid transparent;white-space:nowrap;margin:0}
+.long,.add{color:var(--green-t);background:rgba(34,197,94,.14);border-color:rgba(34,197,94,.38)}
+.short,.close{color:var(--red-t);background:rgba(239,68,68,.14);border-color:rgba(239,68,68,.38)}
+.open{color:var(--blue-t);background:rgba(59,130,246,.15);border-color:rgba(59,130,246,.4)}
+.reduce{color:var(--amber-t);background:rgba(245,158,11,.14);border-color:rgba(245,158,11,.4)}
+.note{color:var(--text);background:rgba(148,163,184,.14);border-color:rgba(148,163,184,.3)}
+.warn{color:var(--violet-t);background:rgba(139,92,246,.16);border-color:rgba(139,92,246,.4)}
+.pend{color:var(--amber-t);background:transparent;border-color:rgba(245,158,11,.6)}
+#copyMode{font-size:12px}
+.mode-dry{color:var(--text);background:rgba(148,163,184,.14);border-color:rgba(148,163,184,.35)}
+.mode-testnet{color:var(--blue-t);background:rgba(59,130,246,.15);border-color:rgba(59,130,246,.45)}
+.mode-live{color:#fff;background:var(--red);border-color:var(--red)}
+
+/* ---------- 跟单 ---------- */
+.copy-status{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:10px}
+.copy-status .stat{background:var(--surface-2);border:1px solid var(--line);border-radius:10px;padding:10px 14px}
+.copy-status .stat b{font-size:17px}
+#copyDay{white-space:nowrap}
+#copyGate{font-size:16px}
+.copy-foot{display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px 16px;margin:10px 2px 0;
+  color:var(--mute);font-size:12px}
+.copy-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:12px;margin-top:14px}
+.copy-card.pending{border-color:rgba(245,158,11,.6);box-shadow:inset 3px 0 0 var(--amber);
+  background:linear-gradient(90deg,rgba(245,158,11,.07),transparent 60%),var(--surface-2)}
+.cnote{color:var(--amber-t);font-size:12px;margin-top:8px;line-height:1.5}
+.btns{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+.btns button{flex:1 1 120px;min-height:40px;padding:8px 12px;font-weight:600}
+.btns .go{background:var(--green);border-color:var(--green);color:#052e16}
+.btns .go:hover:not(:disabled){background:var(--green-t);border-color:var(--green-t)}
+
+/* ---------- 控件 ---------- */
+select,button{background:var(--surface-2);color:var(--fg);border:1px solid var(--line-strong);border-radius:8px;
+  padding:6px 10px;min-height:36px;font:inherit;font-size:13px;cursor:pointer;
+  transition:background-color .15s,border-color .15s}
+select:hover,button:hover:not(:disabled){border-color:var(--mute)}
+button:disabled{opacity:.5;cursor:not-allowed}
+label{display:inline-flex;align-items:center;gap:6px;min-height:36px;padding:0 4px;color:var(--mute);font-size:13px;
+  cursor:pointer;border:0;background:none}
+input[type=checkbox]{width:16px;height:16px;accent-color:var(--blue);cursor:pointer}
+.filters{display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px}
+@media (pointer:coarse){select,button,label{min-height:44px}}
+
+/* ---------- 消息时间线 ---------- */
+#feed{display:flex;flex-direction:column;gap:10px}
+.item .meta{color:var(--mute);font-size:12px;margin-left:auto;font-weight:400}
+.item .line{display:flex;flex-wrap:wrap;gap:6px 8px;margin-top:2px;font-size:13px;color:var(--mute)}
+.item .line>span{background:rgba(148,163,184,.08);border-radius:6px;padding:2px 9px}
+.item .line b{color:var(--fg);font-weight:500}
+.item pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#080b16;border:1px solid var(--line);border-radius:8px;
+  padding:10px;margin:10px 0 0;color:var(--mute);font:12px/1.6 ui-monospace,"SF Mono",Menlo,monospace}
+.item.new{animation:flash 3s ease-out}
+@keyframes flash{from{background:#173a28;border-color:var(--green);transform:translateY(-6px)}
+  to{background:var(--surface-2);border-color:var(--line);transform:none}}
+@media (prefers-reduced-motion:reduce){
+  .item.new{animation:none;border-color:var(--green)}
+  *{transition:none!important}
+}
+
+/* ---------- 跟单日志 ---------- */
+#copyEvents{max-height:340px;overflow:auto;scrollbar-width:thin;margin:0 -4px;padding:0 4px}
+.ev{display:grid;grid-template-columns:auto auto 1fr;align-items:baseline;gap:2px 10px;padding:9px 0;
+  border-bottom:1px solid var(--line);font-size:12px}
+.ev:last-child{border-bottom:0}
+.ev>span:nth-child(1){color:var(--mute)}
+.ev>span:nth-child(2){font-weight:600}
+.ev>span:nth-child(3){justify-self:end;font-weight:600}
+.ev>span:nth-child(4){grid-column:1/-1;color:var(--text);font-size:13px;overflow-wrap:anywhere}
+.ev .k-order{color:var(--green-t)}.ev .k-alert,.ev .k-failed{color:var(--red-t)}
+.ev .k-skip{color:var(--mute)}.ev .k-info{color:var(--blue-t)}
+
+/* ---------- 带单人持仓 ---------- */
+.pos-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:12px}
+
+@media (max-width:640px){
+  .wrap{padding:8px 10px 24px}
+  .topbar{top:4px;padding:10px 12px;gap:8px 16px}
+  .kpis{gap:8px 20px;flex-basis:100%;order:3}
+  .stat b{font-size:17px}
+  .feedstat{order:2}
+  .panel{padding:12px}
+  .copy-grid{grid-template-columns:1fr}
+}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="topbar">
+    <div class="brand">
+      <span class="title">熬鹰币安实盘</span>
+      <span id="copyMode" class="badge mode-dry">—</span>
+    </div>
+    <div class="kpis">
+      <div class="stat"><small>他的账户保证金 (USDT)</small><b id="margin">—</b></div>
+      <div class="stat"><small>他的总浮动收益 (USDT)</small><b id="upnl">—</b></div>
+      <div class="stat"><small>他的持仓数</small><b id="count">—</b></div>
+    </div>
+    <div class="feedstat">
+      <small id="fetchinfo">&nbsp;</small>
+      <b><i class="dot" id="dot"></i><span id="status">连接中</span></b>
+    </div>
+  </header>
+
+  <main class="layout">
+    <div class="col-main">
+      <div class="col-label">带单人 · 熬鹰</div>
+    <section class="panel sec-positions" aria-labelledby="t-pos">
+            <div class="panel-head"><h2 id="t-pos">带单人当前持仓</h2><span id="statetime"></span></div>
+            <div class="pos-grid" id="positions"><div class="empty">加载中…</div></div>
+          </section>
+
+    <section class="panel sec-timeline" aria-labelledby="t-feed">
+            <div class="panel-head">
+              <h2 id="t-feed">消息时间线</h2>
+              <div class="filters">
+                <select id="fSymbol" aria-label="按币种筛选"><option value="">全部币种</option></select>
+                <select id="fAction" aria-label="按动作筛选">
+                  <option value="">全部动作</option><option value="open">开仓</option><option value="add">加仓</option>
+                  <option value="reduce">减仓</option><option value="close">平仓</option>
+                </select>
+                <label><input type="checkbox" id="fRaw"> 显示原文</label>
+                <label><input type="checkbox" id="fSound"> 提示音</label>
+              </div>
+            </div>
+            <div id="feed"></div>
+          </section>
+    </div>
+
+    <aside class="col-side">
+      <div class="col-label">我的跟单</div>
+    <section class="panel sec-copy" aria-labelledby="t-copy">
+            <div class="panel-head"><h2 id="t-copy">跟单</h2></div>
+            <div class="copy-status">
+              <div class="stat"><small>你的权益 (USDT)</small><b id="copyEq">—</b></div>
+              <div class="stat"><small>今日盈亏</small><b id="copyDay">—</b></div>
+              <div class="stat"><small>开仓 / 加仓</small><b id="copyGate">—</b></div>
+            </div>
+            <div class="copy-foot"><span id="copyParams">&nbsp;</span><span id="copyUpdated">&nbsp;</span></div>
+            <div class="copy-grid" id="copyRows"></div>
+          </section>
+
+    <section class="panel sec-log" aria-labelledby="t-log">
+            <div class="panel-head"><h2 id="t-log">跟单日志</h2></div>
+            <div id="copyEvents"><div class="empty">暂无</div></div>
+          </section>
+    </aside>
+  </main>
+</div>
+
+<script>
+const ACTION_NAME = {open:"开仓", add:"加仓", reduce:"减仓", close:"平仓"};
+const SIDE_NAME = {long:"多", short:"空"};
+const items = new Map();          // key -> item
+const highlight = new Map();      // key -> 高亮截止时间
+let cursor = 0, unread = 0, firstLoad = true;
+const $ = id => document.getElementById(id);
+
+// 所有外部文本一律用 textContent，避免注入
+function h(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text !== undefined && text !== null) e.textContent = text;
+  return e;
+}
+function fmt(n, digits = 4) {
+  if (n === null || n === undefined) return "—";
+  if (Math.abs(n) > 0 && Math.abs(n) < 1) return n.toLocaleString("en-US", {maximumSignificantDigits: 8});
+  return n.toLocaleString("en-US", {maximumFractionDigits: digits});
+}
+function signed(n, digits = 2) {
+  return n === null || n === undefined ? "—" : (n > 0 ? "+" : "") + fmt(n, digits);
+}
+const pnlCls = n => n > 0 ? "up" : n < 0 ? "down" : "";
+function fmtTime(iso) {
+  if (!iso) return "";
+  return new Date(iso).toLocaleString("zh-CN", {timeZone: "Asia/Shanghai", hour12: false});
+}
+function kv(label, value, cls) {
+  const d = h("div", "kv");
+  d.append(h("span", "", label), h("span", cls || "", value));
+  return d;
+}
+function badge(text, cls) { return h("span", "badge " + cls, text); }
+
+function renderState(state) {
+  const box = $("positions");
+  box.replaceChildren();
+  if (!state) { box.append(h("div", "empty", "暂无持仓数据")); return; }
+  const a = state.account;
+  $("margin").textContent = fmt(a.margin_total, 2);
+  const up = a.upnl_total ?? (state.positions.length && state.positions.every(p => p.upnl != null)
+    ? state.positions.reduce((s, p) => s + p.upnl, 0) : null);
+  $("upnl").textContent = signed(up);
+  $("upnl").className = pnlCls(up);
+  $("count").textContent = state.positions.length;
+  $("statetime").textContent = "· 快照时间 " + fmtTime(a.sent_at);
+  if (!state.positions.length) { box.append(h("div", "empty", "当前无持仓")); return; }
+  for (const p of state.positions) {
+    const c = h("div", "card"), head = h("div", "head"), left = h("div");
+    left.append(h("span", "sym", p.symbol), badge(SIDE_NAME[p.side] || "?", p.side || "note"));
+    head.append(left, h("span", "kv " + pnlCls(p.upnl), p.upnl_pct == null ? "" : signed(p.upnl_pct) + "%"));
+    c.append(head,
+      kv("持仓量", fmt(p.qty)), kv("持仓均价", fmt(p.entry_price)),
+      kv("浮动收益", signed(p.upnl) + " USDT", pnlCls(p.upnl)),
+      kv("实际杠杆", p.eff_leverage == null ? "—" : fmt(p.eff_leverage) + "x"),
+      kv("强平价格", fmt(p.liq_price)));
+    box.append(c);
+  }
+}
+
+function buildItem(it) {
+  const a = it.action;
+  const c = h("div", "card item" + (Date.now() < (highlight.get(it.key) || 0) ? " new" : ""));
+  const head = h("div", "head"), left = h("div");
+  if (a) {
+    left.append(badge(ACTION_NAME[a.action] || a.action, a.action), h("span", "sym", " " + a.symbol),
+      badge(SIDE_NAME[a.side] || "?", a.side || "note"));
+    if (a.pending) left.append(badge("待确认", "pend"));
+    if (a.full_close) left.append(badge("已全部平仓", "note"));
+  } else if (it.status === "unparsed") {
+    left.append(badge("未解析", "warn"), h("span", "", " 模板可能变化，请查看原文"));
+  } else if (it.status === "snapshot") {
+    left.append(badge("持仓快照", "note"));
+  } else {
+    left.append(badge("公告", "note"));
+  }
+  head.append(left, h("span", "meta", fmtTime((a && a.event_time) || it.sent_at) +
+    (it.edited_at ? "（已编辑）" : "") + " · #" + it.msg_id));
+  c.append(head);
+
+  if (a) {
+    const line = h("div", "line");
+    const add = (k, v) => { if (v !== null && v !== undefined) { const s = h("span", "", k + " "); s.append(h("b", "", v)); line.append(s); } };
+    if (a.prev_qty != null || a.new_qty != null) add("仓位", fmt(a.prev_qty) + " → " + fmt(a.new_qty));
+    add("数量", a.qty == null ? null : fmt(a.qty));
+    add("成交均价", a.fill_price == null ? null : fmt(a.fill_price));
+    add("持仓均价", a.avg_price == null ? null : fmt(a.avg_price));
+    add("已实现盈亏", a.realized_pnl == null ? null : signed(a.realized_pnl) + " USDT");
+    add("标记价格", a.mark_price == null ? null : fmt(a.mark_price));
+    add("仓位模式", a.margin_mode === "cross" ? "全仓" : a.margin_mode === "isolated" ? "逐仓" : null);
+    c.append(line);
+  } else if (it.status === "ignored" || it.status === "unparsed") {
+    c.append(h("div", "line", (it.text || "").slice(0, 200)));
+  }
+  if ($("fRaw").checked || it.status === "unparsed") c.append(h("pre", "", it.text));
+  return c;
+}
+
+function render() {
+  const sym = $("fSymbol").value, act = $("fAction").value;
+  const list = [...items.values()]
+    .filter(it => (!sym || (it.action && it.action.symbol === sym)) &&
+                  (!act || (it.action && it.action.action === act)))
+    .sort((x, y) => (y.sent_at || "").localeCompare(x.sent_at || "") || y.msg_id - x.msg_id);
+  const box = $("feed");
+  box.replaceChildren(...(list.length ? list.map(buildItem) : [h("div", "empty", "暂无消息")]));
+
+  const symbols = [...new Set([...items.values()].filter(i => i.action).map(i => i.action.symbol))].sort();
+  const cur = $("fSymbol").value, sel = $("fSymbol");
+  if (sel.options.length - 1 !== symbols.length) {
+    sel.replaceChildren(new Option("全部币种", ""), ...symbols.map(s => new Option(s, s)));
+    sel.value = cur;
+  }
+}
+
+function beep() {
+  try {
+    const ctx = new (window.AudioContext || window.webkitAudioContext)(), o = ctx.createOscillator(), g = ctx.createGain();
+    o.connect(g); g.connect(ctx.destination); o.frequency.value = 880; g.gain.value = 0.1;
+    o.start(); o.stop(ctx.currentTime + 0.15);
+  } catch (e) {}
+}
+
+function setStatus(ok, text) {
+  $("dot").className = "dot " + (ok ? "ok" : "bad");
+  $("status").textContent = text;
+}
+
+async function poll() {
+  try {
+    const feed = await (await fetch("/api/feed?after=" + cursor)).json();
+    let fresh = 0;
+    for (const it of feed.items) {
+      items.set(it.key, it);
+      if (!firstLoad) { highlight.set(it.key, Date.now() + 3000); fresh++; }
+    }
+    if (items.size > 300) {
+      [...items.values()].sort((x, y) => (x.sent_at || "").localeCompare(y.sent_at || ""))
+        .slice(0, items.size - 300).forEach(i => items.delete(i.key));
+    }
+    cursor = feed.cursor;
+    const st = await (await fetch("/api/state")).json();
+    if (feed.items.length || firstLoad) { render(); renderState(st.state); }
+    if (fresh) {
+      if (document.hidden) { unread += fresh; document.title = "(" + unread + ") 熬鹰监控"; }
+      if ($("fSound").checked) beep();
+    }
+    firstLoad = false;
+
+    const f = st.fetch;
+    if (f.error) { setStatus(false, "抓取异常"); $("fetchinfo").textContent = f.error.slice(0, 40); }
+    else {
+      setStatus(true, "运行中");
+      $("fetchinfo").textContent = f.at ? "最后抓取 " + new Date(f.at * 1000).toLocaleTimeString("zh-CN", {hour12: false}) : "\u00a0";
+    }
+  } catch (e) {
+    setStatus(false, "服务连接中断");
+  }
+}
+
+// ---------- 跟单 ----------
+const MODE_NAME = {dry: "干跑（模拟）", testnet: "测试网", live: "实盘"};
+const STATUS_NAME = {follow: ["跟随中", "add"], pending: ["待你决定", "reduce"], skip: ["这一轮不跟", "note"],
+                     flat: ["已平仓", "note"]};
+const KIND_NAME = {order: "下单", info: "信息", skip: "跳过", alert: "告警", failed: "失败"};
+const pct = v => v == null ? "—" : (v * 100).toFixed(0) + "%";
+
+async function decide(symbol, decision, btn) {
+  const text = decision === "follow" ? `按现价跟上 ${symbol}？` : `${symbol} 这一轮不跟？`;
+  if (!confirm(text)) return;
+  btn.disabled = true;
+  const r = await fetch("/api/decide", {method: "POST", headers: {"Content-Type": "application/json"},
+                                        body: JSON.stringify({symbol, decision})});
+  if (!r.ok) { alert("提交失败：" + r.status); btn.disabled = false; }
+}
+
+function copyCard(r, waiting) {
+  const c = h("div", "card copy-card" + (r.status === "pending" ? " pending" : ""));
+  const head = h("div", "head"), left = h("div");
+  const side = r.trader_qty > 0 ? "long" : r.trader_qty < 0 ? "short" : null;
+  left.append(h("span", "sym", r.symbol));
+  if (side) left.append(badge(SIDE_NAME[side], side));
+  const [sn, sc] = STATUS_NAME[r.status] || [r.status, "note"];
+  head.append(left, badge(sn, sc));
+  c.append(head,
+    kv("他的仓位占比", pct(r.trader_pct)),
+    kv("当前价 / 他的均价", fmt(r.mark) + " / " + fmt(r.entry)));
+  if (r.status === "pending") {
+    const dev = r.mark && r.entry ? (r.mark - r.entry) / r.entry : null;
+    c.append(kv("当前价偏离他的均价", dev == null ? "—" : signed(dev * 100) + "%", pnlCls(side === "short" ? -dev : dev)),
+             kv("跟上后你的占比约", pct(r.my_pct_if_follow)));
+  } else {
+    c.append(kv("目标 / 实际 (USDT)", fmt(r.ideal_notional, 2) + " / " + fmt(r.actual_notional, 2)),
+             kv("目标 / 实际 (数量)", fmt(r.ideal) + " / " + fmt(r.actual)));
+  }
+  if (r.note) c.append(h("div", "cnote", r.note));
+  if (r.status === "pending") {
+    const b = h("div", "btns");
+    if (waiting.includes(r.symbol)) b.append(h("span", "cnote", "已提交，等待执行…"));
+    else {
+      const go = h("button", "go", "按现价跟上"), no = h("button", "", "这一轮不跟");
+      go.onclick = () => decide(r.symbol, "follow", go);
+      no.onclick = () => decide(r.symbol, "skip", no);
+      b.append(go, no);
+    }
+    c.append(b);
+  }
+  return c;
+}
+
+async function pollCopy() {
+  try {
+    const d = await (await fetch("/api/copy")).json();
+    const s = d.state;
+    if (!s) { $("copyMode").textContent = "未启动"; return; }
+    $("copyMode").textContent = MODE_NAME[s.mode] || s.mode;
+    $("copyMode").className = "badge mode-" + s.mode;
+    if (s.error) { $("copyGate").textContent = "出错：" + s.error.slice(0, 60); $("copyGate").className = "down"; }
+    else {
+      $("copyEq").textContent = fmt(s.equity, 2);
+      const day = s.equity != null && s.day_start ? s.equity - s.day_start : null;
+      $("copyDay").textContent = day == null ? "—" : (day > 0 ? "+" : "") + day.toFixed(2) + " USDT";
+      $("copyDay").className = pnlCls(day);
+      const g = s.stopped ? "急停中（STOP 文件）" : (s.gate || "允许");
+      $("copyGate").textContent = g;
+      $("copyGate").className = s.stopped || s.gate ? "down" : "up";
+      const p = s.params;
+      $("copyParams").textContent = `资金 ${p.capital} · k ${p.k} · 总上限 ${pct(p.max_total)} · 逐仓 ${p.leverage}x · 滑点 ${(p.slippage * 100).toFixed(1)}%` + (s.hedge ? " · 双向" : "");
+      $("copyUpdated").textContent = "更新于 " + new Date(s.updated * 1000).toLocaleTimeString("zh-CN", {hour12: false});
+      const rows = s.rows || [];
+      $("copyRows").replaceChildren(...(rows.length ? rows.map(r => copyCard(r, d.waiting)) : [h("div", "empty", "他当前没有持仓，你也没有跟单仓位")]));
+    }
+    const ev = d.events.map(e => {
+      const row = h("div", "ev");
+      let msg = e.message;
+      if (e.kind === "order") msg += ` · ${e.side} ${fmt(e.qty)} @ ${fmt(e.price)}` + (e.reduce_only ? " · 只减仓" : "");
+      row.append(h("span", "", fmtTime(e.ts)), h("span", "k-" + e.kind, KIND_NAME[e.kind] || e.kind),
+                 h("span", "", e.symbol || ""), h("span", "", msg));
+      return row;
+    });
+    $("copyEvents").replaceChildren(...(ev.length ? ev : [h("div", "empty", "暂无")]));
+  } catch (e) {}
+}
+pollCopy();
+setInterval(pollCopy, 2000);
+
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) { unread = 0; document.title = "熬鹰监控"; }
+});
+["fSymbol", "fAction", "fRaw"].forEach(id => $(id).addEventListener("change", render));
+poll();
+setInterval(poll, 2000);
+</script>
+</body>
+</html>
